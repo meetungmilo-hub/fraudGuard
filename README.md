@@ -15,6 +15,7 @@ python -m jupyter lab
 1. [Phase 1](notebooks/01_data_understanding.ipynb) explores the complete dataset.
 2. [Phase 2](notebooks/02_feature_engineering.ipynb) reconstructs features and rules from cached Python bytecode and recorded counts. The original source and notebook were absent. Step cutoffs were recovered by matching cumulative counts.
 3. [Phase 3](notebooks/03_model_training.ipynb) trains and compares candidates. Run all cells in order. Each run replaces the three local `models/*.joblib` candidates. Load only trusted local artifacts with `joblib.load(path)`. Pass a DataFrame containing step, type, amount, oldbalanceOrg and oldbalanceDest to the saved pipeline's `predict_proba` and use column 1 as a ranking score.
+4. [Phase 4](notebooks/04_model_selection.ipynb) retrains independently from the CSV. Run once in order to reproduce the experiment. The final cell evaluates the previously frozen decision on the holdout.
 
 Only TRANSFER and CASH_OUT qualify. Train uses steps 1–520 (2,653,729 rows, 5,781 frauds). Validation uses 521–631 (78,701 rows, 1,180 frauds). The CSV reader discards later rows during chunk selection. No test evaluation through Phase 3. Median balance imputation, scaling and encoding are fitted on train. Raw step only supplies hour of day. Zero balances retain separate indicators. Missing amount, type or step is invalid for inference.
 
@@ -33,4 +34,12 @@ Provisional score cutoff 0.5. Every method had 77,521 TN, zero FP, precision 1 a
 
 Windows headless run of Phase 3 cells took 36.19 s including CSV loading, fitting, validation, serialization and plots. Python peak working set was 990.23 MiB. Latency uses 30 warm calls on the first validation row including preprocessing. The rule path computes the three flags together. These timings exclude network and service overhead and vary by machine.
 
-Balanced logistic missed one transaction worth 495,977.84. XGBoost missed three zero-amount frauds. Full balance accounts for about 97% of XGBoost gain importance, suggesting dependence on simulator patterns. Validation also drives early stopping. Class-weighted scores are uncalibrated. Phase 4 will address threshold choice, calibration and final holdout evaluation.
+Balanced logistic missed one transaction worth 495,977.84. XGBoost missed three zero-amount frauds. Full balance accounts for about 97% of XGBoost gain importance, suggesting dependence on simulator patterns. Validation also drives early stopping. Phase 3 class-weighted scores are uncalibrated.
+
+## Phase 4 selection and holdout
+
+Train through step 520. Use 521–555 for XGBoost stopping, 556–593 for unweighted sigmoid calibration on raw margins and 594–631 for selection. Minimize the illustrative loss 10 FN + FP, breaking threshold ties toward the highest cutoff and model ties by log loss then name. Selection costs were 10 for logistic, 0 for balanced logistic and 6 for XGBoost. Balanced logistic also cost zero at 0.5. The selected 0.9997151269717814 cutoff lies on the edge of a perfect separation interval and can be sensitive to drift.
+
+The local artifact `models/phase4_selection.joblib` contains the selected decision and metadata. Use `joblib.load(path)["decision"]` with trusted files only. Call `.score(rows)` or `.predict(rows)` on the five raw input columns. Keep the stored cutoff at full precision.
+
+Test from step 632 had 37,979 rows. TP 1,246, FN 6, TN 36,727, FP 0. Recall 99.52%, precision 100%, F1 99.76%, amount recall 100% (six zero-value misses), cost 60. Brier 0.00004865 and log loss 0.00018877. The headless Windows run took 46.76 s, peak working set 994.85 MiB and median warm single inference 16.39 ms. This is an offline PaySim result. The holdout is now evaluated. Future tuning needs fresh data for an independent final estimate.
