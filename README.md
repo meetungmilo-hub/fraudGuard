@@ -2,6 +2,30 @@
 
 PaySim experiments and a local FastAPI service for pre-execution transaction scoring. This portfolio demo does not execute transactions.
 
+## Phase 6 · PostgreSQL prediction history
+
+Use the Phase 4 artifact, Python dependencies below and PostgreSQL 18 command-line tools on PATH. The Windows helper creates a dedicated cluster in `%LOCALAPPDATA%\FraudGuard` on 127.0.0.1:55436, outside the repository. It creates local credentials in plaintext files there. Keep that folder private. Do not copy it into Git. Run from the project root in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/local_db.py start
+$env:FRAUDGUARD_DATABASE_URL = (Get-Content "$env:LOCALAPPDATA\FraudGuard\database-url.txt" -Raw).Trim()
+$env:FRAUDGUARD_TEST_URL = $env:FRAUDGUARD_DATABASE_URL + '_test'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m uvicorn src.api:app --host 127.0.0.1 --port 8016
+```
+
+Open [Phase 6 docs](http://127.0.0.1:8016/docs) and check that [health](http://127.0.0.1:8016/health) reports history enabled. [Notebook 06](notebooks/06_prediction_history.ipynb) sends three synthetic requests on each run, checks SQL parity and explains transactions, aggregation, pagination and indexes in Thai. Stop your Uvicorn terminal with Ctrl+C and stop the demo cluster with `.\.venv\Scripts\python.exe scripts/local_db.py stop`. Data survives restarts.
+
+| Route | Behavior |
+|---|---|
+| POST /v1/predict | With storage enabled, commits one row and returns prediction_id alongside the Phase 5 fields. Repeated submissions create new IDs. |
+| GET /v1/predictions/{prediction_id} | Reads one result or returns 404. |
+| GET /v1/predictions?limit=20&alert=true&before_id=100 | Descending ID order. All filters optional. Limit 1–100. Use the last ID as the next exclusive cursor. |
+
+On other platforms apply [the schema](sql/001_predictions.sql) to a dedicated PostgreSQL database as its owner. Grant the application role SELECT and INSERT on predictions and set FRAUDGUARD_DATABASE_URL before importing src.api. Use a separate test database with permission to create schemas for FRAUDGUARD_TEST_URL. Integration tests use temporary unique schemas and skip without this variable. No balances, account identifiers or true fraud labels are stored. Alert rates cannot measure recall or precision. Each operation uses a short connection. Use synthetic data on loopback only.
+
+Without FRAUDGUARD_DATABASE_URL, Phase 5 behavior remains available and history routes return 503. If configured storage fails, database errors return 503 rather than a successful prediction. The application does not silently switch modes.
+
 ## Phase 5 · Local API
 
 Install the requirements below and run Phase 4 to create the trusted local artifact `models/phase4_selection.joblib`. The API loads it once per worker at startup and fails to start if missing. No CSV or training step is needed while serving. From the repository root with the environment activated, run
