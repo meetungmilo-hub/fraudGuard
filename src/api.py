@@ -1,5 +1,5 @@
 """Local, single-transaction inference for the frozen Phase 4 PaySim decision."""
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, ExitStack
 from datetime import datetime
 from math import isfinite
 import os
@@ -9,11 +9,14 @@ from typing import Annotated, Literal
 import joblib
 import pandas as pd
 import psycopg
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from redis import Redis, RedisError
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 from src.features import INPUTS
 from src.history import History
@@ -51,8 +54,37 @@ class Record(DecisionFields):
     amount: float
 
 
-def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None) -> FastAPI:
+def cached_record(history, cache, prediction_id):
+    """Cache only committed, append-only history. Never cache misses or POSTs."""
+    if cache is None:
+        return history.get(prediction_id), "BYPASS"
+    key = f"fraudguard:v1:prediction:{prediction_id}"
+    try:
+        value = cache.get(key)
+        if value is not None:
+            record = Record.model_validate_json(value)
+            if record.id == prediction_id:
+                return record, "HIT"
+    except RedisError:
+        return history.get(prediction_id), "BYPASS"
+    except ValidationError:
+        pass  # Replace malformed entries with the authoritative row.
+
+    row = history.get(prediction_id)
+    if row is not None:
+        try:
+            cache.set(key, Record.model_validate(row).model_dump_json(), ex=60)
+        except RedisError:
+            return row, "BYPASS"
+    return row, "MISS"
+
+
+def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None,
+               pool_size: int = 0, redis_url: str | None = None) -> FastAPI:
+    if not 0 <= pool_size <= 32:
+        raise ValueError("Pool size must be in 0..32")
     history = History(database_url) if database_url else None
+    cache = None
 
     def require_history():
         if history is None:
@@ -61,6 +93,7 @@ def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None) -> F
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        nonlocal cache
         if not path.is_file():
             raise RuntimeError("Missing Phase 4 artifact. Run notebooks/04_model_selection.ipynb.")
         artifact = joblib.load(path)
@@ -71,9 +104,16 @@ def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None) -> F
             raise RuntimeError("Incompatible Phase 4 artifact")
         app.state.decision = decision
         app.state.version = artifact["version"]
-        yield
+        with ExitStack() as stack:
+            if history and pool_size:
+                stack.enter_context(history.pooled(pool_size))
+            if history and redis_url:
+                cache = Redis.from_url(redis_url, socket_connect_timeout=.15, socket_timeout=.15,
+                                       retry=Retry(NoBackoff(), 0))
+                stack.callback(cache.close)
+            yield
 
-    app = FastAPI(title="FraudGuard", version="1.1.0", lifespan=lifespan,
+    app = FastAPI(title="FraudGuard", version="1.2.0", lifespan=lifespan,
                   description="Offline PaySim model served locally. Alerts are simulation results.")
 
     @app.exception_handler(RequestValidationError)
@@ -101,8 +141,10 @@ def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None) -> F
         return require_history().page(limit, before_id, alert)
 
     @app.get("/v1/predictions/{prediction_id}", response_model=Record)
-    def prediction_by_id(prediction_id: Annotated[int, PathParam(ge=1, le=2**63-1)]):
-        record = require_history().get(prediction_id)
+    def prediction_by_id(prediction_id: Annotated[int, PathParam(ge=1, le=2**63-1)],
+                         response: Response):
+        record, status = cached_record(require_history(), cache, prediction_id)
+        response.headers["X-Cache"] = status
         if record is None:
             raise HTTPException(404, "Prediction not found")
         return record
@@ -127,4 +169,6 @@ def create_app(path: Path = MODEL_PATH, *, database_url: str | None = None) -> F
     return app
 
 
-app = create_app(database_url=os.getenv("FRAUDGUARD_DATABASE_URL"))
+app = create_app(database_url=os.getenv("FRAUDGUARD_DATABASE_URL"),
+                 pool_size=int(os.getenv("FRAUDGUARD_POOL_SIZE", "0")),
+                 redis_url=os.getenv("FRAUDGUARD_REDIS_URL"))

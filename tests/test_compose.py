@@ -6,7 +6,8 @@ import unittest
 
 
 def request(path, payload=None):
-    conn = HTTPConnection("127.0.0.1", 8017, timeout=10)
+    port = 8018 if os.getenv("FRAUDGUARD_COMPOSE_TEST") == "8" else 8017
+    conn = HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         body = None if payload is None else json.dumps(payload)
         conn.request("GET" if payload is None else "POST", path, body,
@@ -17,7 +18,7 @@ def request(path, payload=None):
         conn.close()
 
 
-@unittest.skipUnless(os.getenv("FRAUDGUARD_COMPOSE_TEST") == "1", "Requires local Phase 7 stack")
+@unittest.skipUnless(os.getenv("FRAUDGUARD_COMPOSE_TEST") in ("1", "8"), "Requires local Compose stack")
 class ComposeTests(unittest.TestCase):
     def test_live_prediction_and_storage(self):
         status, health = request("/health")

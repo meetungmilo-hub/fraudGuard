@@ -2,6 +2,43 @@
 
 PaySim experiments and a local FastAPI service for pre-execution transaction scoring. This portfolio demo does not execute transactions.
 
+## Phase 8 · Performance and caching
+
+The [Thai walkthrough](notebooks/08_performance_caching.ipynb) plots [three local runs](benchmarks/phase8.csv). The Phase 8 override uses a separate Compose project, database volume and loopback port 8018. Use recent Docker Compose with !override support, the trusted Phase 4 LR artifact and the same local credentials file as Phase 7. From the root in PowerShell run
+
+```powershell
+$file = "$env:LOCALAPPDATA\FraudGuard\compose.env"
+.\.venv\Scripts\python.exe scripts/compose_env.py $file
+.\.venv\Scripts\python.exe scripts/build_api.py --phase8
+$dc = @('compose','--env-file',$file,'-f','compose.yaml','-f','compose.performance.yaml','-p','fraudguard-phase8')
+docker @dc up -d --no-build --wait
+docker @dc ps
+```
+
+Open [docs](http://127.0.0.1:8018/docs) and POST a synthetic transaction. GET /v1/predictions/{id} twice and inspect X-Cache. The first read normally returns MISS and the second HIT. Redis stores successful append-only detail reads for 60 seconds with a 32 MB memory limit and allkeys-lru eviction. BYPASS indicates disabled or unavailable Redis. A cached hit may be served while the DB is down. Writes, health and list queries still require PostgreSQL. Don't reuse the Redis namespace across database resets. There is no Redis host port or persistent cache. Use only on this isolated demo network.
+
+FG8_POOL_SIZE defaults to 4 per API process (0 disables pooling). The pool starts with one connection, checks on checkout and waits up to three seconds. FG8_REDIS_URL defaults to redis://cache:6379/0. An explicitly empty value disables caching. Without the override, pooling and caching default to off.
+
+### Reproduce the experiment
+
+The benchmark temporarily reconfigures the Phase 8 API. Run when idle. It restores the Phase 8 defaults and adds 387 synthetic rows per round. The optional live test adds two more. Set FRAUDGUARD_TEST_URL as in Phase 6 for the isolated PostgreSQL tests.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/benchmark.py $file --rounds 3 --output .venv/repeat.csv
+$env:FRAUDGUARD_COMPOSE_TEST = '8'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Windows host to Docker Desktop, four concurrent HTTP/1.1 clients with keep-alive. Per mode and workload, eight warm-ups then 120 measured requests per round. Each cell below shows median run p95 in ms / median requests per second. The baseline uses the same image with both features off.
+
+| Workload | Direct | Pool | Pool + Redis |
+|---|---:|---:|---:|
+| POST with inference and INSERT | 148.37 / 34.59 | 146.41 / 36.22 | 150.59 / 36.22 |
+| GET distinct IDs | 31.53 / 147.79 | 22.13 / 240.88 | 27.63 / 184.42 |
+| GET one repeated ID | 32.29 / 148.65 | 20.68 / 240.46 | 13.37 / 395.19 |
+
+Relative to pooling alone, Redis reduced repeated-read p95 by 35.3% but raised distinct-read p95 by 24.8%. POST does not call Redis. Its run-to-run variation does not establish a write improvement. These fixed-order microbenchmarks do not measure maximum capacity or production hit rate. Stop this stack with `docker @dc down` in the same PowerShell session, retaining the PostgreSQL volume.
+
 ## Phase 7 · Docker Compose
 
 Use Docker Desktop in Linux container mode, Python on the host and the trusted Phase 4 LR artifact at `models/phase4_selection.joblib`. A fresh clone needs Phase 4 first. The image does not include the artifact, training data or XGBoost. Run the following from the project root in PowerShell. The tar build works with OneDrive directories where BuildKit can fail with "invalid file request".

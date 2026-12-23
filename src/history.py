@@ -1,13 +1,30 @@
 """Short, parameterized PostgreSQL transactions for prediction history."""
+from contextlib import contextmanager
+
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 
 class History:
     def __init__(self, url: str):
         self.url = url
+        self.pool = None
+
+    @contextmanager
+    def pooled(self, size):
+        with ConnectionPool(self.url, min_size=1, max_size=size, timeout=3,
+                            kwargs={"row_factory": dict_row, "connect_timeout": 3},
+                            check=ConnectionPool.check_connection, open=False) as pool:
+            self.pool = pool
+            try:
+                yield
+            finally:
+                self.pool = None
 
     def connect(self):
+        if self.pool is not None:
+            return self.pool.connection()
         return psycopg.connect(self.url, row_factory=dict_row, connect_timeout=3)
 
     def check(self):

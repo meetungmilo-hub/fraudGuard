@@ -1,0 +1,17 @@
+name: fraudguard-phase8
+services:
+  api:
+    image: fraudguard-phase8-api:local
+    ports: !override
+      - "127.0.0.1:8018:8000"
+    environment:
+      FRAUDGUARD_POOL_SIZE: ${FG8_POOL_SIZE:-4}
+      FRAUDGUARD_REDIS_URL: ${FG8_REDIS_URL-redis://cache:6379/0}
+  cache:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
