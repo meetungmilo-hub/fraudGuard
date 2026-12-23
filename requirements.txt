@@ -109,3 +109,7 @@ webcolors==25.10.0
 websocket-client==1.9.2
 widgetsnbextension==4.0.16
 xgboost==3.5.0
+fastapi==0.168.4
+pydantic==2.14.4
+starlette==1.11.2
+uvicorn==0.58.0

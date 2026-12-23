@@ -1,6 +1,26 @@
 # FraudGuard
 
-Offline PaySim experiments for pre-execution transaction fraud detection. No serving layer or production model yet.
+PaySim experiments and a local FastAPI service for pre-execution transaction scoring. This portfolio demo does not execute transactions.
+
+## Phase 5 · Local API
+
+Install the requirements below and run Phase 4 to create the trusted local artifact `models/phase4_selection.joblib`. The API loads it once per worker at startup and fails to start if missing. No CSV or training step is needed while serving. From the repository root with the environment activated, run
+
+```sh
+python -m uvicorn src.api:app --host 127.0.0.1 --port 8015
+```
+
+Open [Swagger UI](http://127.0.0.1:8015/docs) or [health](http://127.0.0.1:8015/health). To stop the server press Ctrl+C in its terminal. [Notebook 05](notebooks/05_fraud_api.ipynb) teaches the same contract in Thai using an in-process TestClient.
+
+Send a single JSON object to `POST /v1/predict` with Content-Type `application/json`.
+
+```json
+{"step":700,"type":"TRANSFER","amount":50000,"oldbalanceOrg":50000,"oldbalanceDest":0}
+```
+
+All keys are required. Use a positive integer step, TRANSFER or CASH_OUT, and finite nonnegative amounts. Only balances accept explicit null for training-median imputation. Invalid or extra fields return 422. The response includes score, threshold, alert (score >= threshold), model and version. HTTP 200 means inference succeeded regardless of alert. There is no authentication, persistence or transaction blocking. Keep the service on loopback.
+
+The unit suite uses a temporary test artifact. One additional parity test runs when the real Phase 4 file exists.
 
 ## Reproduce
 
