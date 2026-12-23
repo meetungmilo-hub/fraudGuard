@@ -10,7 +10,6 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from xgboost import XGBClassifier
 
 from src.features import INPUTS, TRAIN_END, VALID_END, build_features, development_split
 
@@ -55,6 +54,9 @@ def preprocessing(scale):
 
 
 def candidates(train, valid):
+    # Serving the selected logistic pipeline only needs TransactionFeatures.
+    from xgboost import XGBClassifier
+
     X, y = train[list(INPUTS)], train.isFraud
     for weight in (None, "balanced"):
         model = LogisticRegression(class_weight=weight, random_state=SEED, max_iter=300)

@@ -2,6 +2,38 @@
 
 PaySim experiments and a local FastAPI service for pre-execution transaction scoring. This portfolio demo does not execute transactions.
 
+## Phase 7 · Docker Compose
+
+Use Docker Desktop in Linux container mode, Python on the host and the trusted Phase 4 LR artifact at `models/phase4_selection.joblib`. A fresh clone needs Phase 4 first. The image does not include the artifact, training data or XGBoost. Run the following from the project root in PowerShell. The tar build works with OneDrive directories where BuildKit can fail with "invalid file request".
+
+```powershell
+$file = "$env:LOCALAPPDATA\FraudGuard\compose.env"
+.\.venv\Scripts\python.exe scripts/compose_env.py $file
+.\.venv\Scripts\python.exe scripts/build_api.py
+docker compose --env-file $file config --quiet
+docker compose --env-file $file up -d --no-build --wait
+docker compose --env-file $file ps
+```
+
+On a normal filesystem you can use `docker compose --env-file $file up -d --build --wait` instead of the tar build and no-build startup. Keep the same private credentials file for the lifetime of the volume. The generator never overwrites it. These are local demo credentials exposed to Docker administrators via the environment. Do not share full Compose config, inspect output or the env file.
+
+Open [Phase 7 docs](http://127.0.0.1:8017/docs), [health](http://127.0.0.1:8017/health) and [history](http://127.0.0.1:8017/v1/predictions). [Notebook 07](notebooks/07_docker_compose.ipynb) runs on the Windows host and adds one synthetic row. Only the API is published on loopback. The API connects to db:5432 over the project network. PostgreSQL 18 stores data in the separate fraudguard-phase7_pgdata volume. Initialization SQL runs only on an empty data directory. Existing databases need explicit migrations for future schema or role changes.
+
+### Verify persistence and run the live test
+
+Keep the same PowerShell session or redefine $file. Start with at least one saved prediction. Recreating the two containers causes brief downtime. It keeps the volume.
+
+```powershell
+$base = 'http://127.0.0.1:8017/v1/predictions'
+$row = (Invoke-RestMethod "${base}?limit=1")[0]
+docker compose --env-file $file up -d --no-build --force-recreate --wait
+Invoke-RestMethod "$base/$($row.id)"
+$env:FRAUDGUARD_COMPOSE_TEST = '1'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_compose.py -v
+```
+
+The opt-in test adds two synthetic rows. Phase 6 integration tests still use a separate test database. For troubleshooting use `docker compose --env-file $file logs --tail 50 api db`. Stop with `docker compose --env-file $file down` to keep the volume. Do not add -v if you need the history. The Phase 6 native cluster on port 55436 is independent.
+
 ## Phase 6 · PostgreSQL prediction history
 
 Use the Phase 4 artifact, Python dependencies below and PostgreSQL 18 command-line tools on PATH. The Windows helper creates a dedicated cluster in `%LOCALAPPDATA%\FraudGuard` on 127.0.0.1:55436, outside the repository. It creates local credentials in plaintext files there. Keep that folder private. Do not copy it into Git. Run from the project root in PowerShell.

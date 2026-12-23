@@ -1,0 +1,45 @@
+name: fraudguard-phase7
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: fraudguard
+      POSTGRES_USER: fg_admin
+      POSTGRES_PASSWORD: ${FG_ADMIN_PASSWORD:?Generate the local Compose env file}
+      FG_API_PASSWORD: ${FG_API_PASSWORD:?Generate the local Compose env file}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./sql/001_predictions.sql:/docker-entrypoint-initdb.d/001_predictions.sql:ro
+      - ./docker/002_role.sql:/docker-entrypoint-initdb.d/002_role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$$FG_API_PASSWORD psql -h 127.0.0.1 -U fg_api -d fraudguard -v ON_ERROR_STOP=1 -c 'SELECT id FROM predictions LIMIT 0' >/dev/null"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+  api:
+    image: fraudguard-phase7-api:local
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FRAUDGUARD_DATABASE_URL: "host=db port=5432 dbname=fraudguard user=fg_api"
+      PGPASSWORD: ${FG_API_PASSWORD:?Generate the local Compose env file}
+    ports:
+      - "127.0.0.1:8017:8000"
+    volumes:
+      - type: bind
+        source: ./models/phase4_selection.joblib
+        target: /app/models/phase4_selection.joblib
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 20s
+volumes:
+  pgdata:
